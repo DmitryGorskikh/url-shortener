@@ -4,7 +4,8 @@ import (
 	"io"
 	"math/rand"
 	"net/http"
-	"strings"
+
+	"github.com/go-chi/chi/v5"
 )
 
 var urls = make(map[string]string)
@@ -21,43 +22,42 @@ func generateID(n int) string {
 }
 
 
-func handler(w http.ResponseWriter, r *http.Request) {
-	switch r.Method {
-
-	case http.MethodPost:
-		body, err := io.ReadAll(r.Body)
-		if err != nil || len(body) == 0 {
-			http.Error(w, "empty body", http.StatusBadRequest)
-			return
-		}
-
-		id := generateID(8)
-		urls[id] = string(body)
-
-		w.Header().Set("Content-Type", "text/plain")
-		w.WriteHeader(http.StatusCreated)
-		w.Write([]byte("http://localhost:8080/" + id))
-
-	case http.MethodGet:
-		id := strings.TrimPrefix(r.URL.Path, "/")
-
-		original, ok := urls[id]
-		if id == "" || !ok {
-			http.Error(w, "not found", http.StatusBadRequest)
-			return
-		}
-		w.Header().Set("Location", original)
-		w.WriteHeader(http.StatusTemporaryRedirect)
-
-	default:
-		http.Error(w, "bad request", http.StatusBadRequest)
+func shortenHandler(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(r.Body)
+	if err != nil || len(body) == 0 {
+		http.Error(w, "empty body", http.StatusBadRequest)
+		return
 	}
+
+	id := generateID(8)
+	urls[id] = string(body)
+	w.Header().Set("Content-Type", "text/plain")
+	w.WriteHeader(http.StatusCreated)
+	w.Write([]byte("http://localhost:8080/" + id))
+}
+
+func expandHandler(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+ 
+	original, ok := urls[id]
+	if id == "" || !ok {
+		http.Error(w, "not found", http.StatusBadRequest)
+		return
+	}
+ 
+	w.Header().Set("Location", original)
+	w.WriteHeader(http.StatusTemporaryRedirect)
+}
+
+func NewRouter() chi.Router {
+	r := chi.NewRouter()
+	r.Post("/", shortenHandler)
+	r.Get("/{id}", expandHandler)
+	return r
 }
 
 func main() {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/", handler)
-	if err := http.ListenAndServe(":8080", mux); err != nil {
+	if err := http.ListenAndServe(":8080", NewRouter()); err != nil {
 		panic(err)
 	}
 }

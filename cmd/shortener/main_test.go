@@ -6,25 +6,25 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"github.com/stretchr/testify/assert"
 )
 
-func TestHandler(t *testing.T) {
+func TestRouter(t *testing.T) {
 	urls["knownID"] = "https://practicum.yandex.ru/"
 
+	router := NewRouter()
+
 	type want struct {
-		code       int
-		location   string
-		bodyPrefix string
+		code		int
+		location 	string
+		bodyPrefix	string
 	}
 
 	tests := []struct {
-		name   string
-		method string
-		path   string
-		body   string
-		want   want
+		name	string
+		method 	string
+		path	string
+		body  	string
+		want	want
 	}{
 		{
 			name:   "POST создаёт короткую ссылку",
@@ -53,14 +53,11 @@ func TestHandler(t *testing.T) {
 			want:   want{code: http.StatusBadRequest},
 		},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			request := httptest.NewRequest(tt.method, tt.path, strings.NewReader(tt.body))
 			recorder := httptest.NewRecorder()
-
-			handler(recorder, request)
-
+			router.ServeHTTP(recorder, request)
 			result := recorder.Result()
 			defer result.Body.Close()
 
@@ -84,7 +81,6 @@ func TestHandler(t *testing.T) {
 					t.Errorf("тело = %q, хотим префикс %q", string(body), tt.want.bodyPrefix)
 				}
 			}
-
 		})
 	}
 }
