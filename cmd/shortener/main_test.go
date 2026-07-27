@@ -11,7 +11,7 @@ import (
 func TestRouter(t *testing.T) {
 	urls["knownID"] = "https://practicum.yandex.ru/"
 
-	router := NewRouter()
+	router := NewRouter("http://localhost:8080")
 
 	type want struct {
 		code		int

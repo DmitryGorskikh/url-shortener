@@ -6,6 +6,8 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+
+	"github.com/dmitrygorskikh/url-shortener/internal/config"
 )
 
 var urls = make(map[string]string)
@@ -21,8 +23,11 @@ func generateID(n int) string {
 	return string(b)
 }
 
+type Handler struct {
+	baseURL string
+}
 
-func shortenHandler(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) shorten(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil || len(body) == 0 {
 		http.Error(w, "empty body", http.StatusBadRequest)
@@ -33,10 +38,10 @@ func shortenHandler(w http.ResponseWriter, r *http.Request) {
 	urls[id] = string(body)
 	w.Header().Set("Content-Type", "text/plain")
 	w.WriteHeader(http.StatusCreated)
-	w.Write([]byte("http://localhost:8080/" + id))
+	w.Write([]byte(h.baseURL + "/" + id))
 }
 
-func expandHandler(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) expand(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
  
 	original, ok := urls[id]
@@ -49,15 +54,18 @@ func expandHandler(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusTemporaryRedirect)
 }
 
-func NewRouter() chi.Router {
+func NewRouter(baseURL string) chi.Router {
+	h := &Handler{baseURL: baseURL}
+
 	r := chi.NewRouter()
-	r.Post("/", shortenHandler)
-	r.Get("/{id}", expandHandler)
+	r.Post("/", h.shorten)
+	r.Get("/{id}", h.expand)
 	return r
 }
 
 func main() {
-	if err := http.ListenAndServe(":8080", NewRouter()); err != nil {
+	cfg := config.Parse()
+	if err := http.ListenAndServe(cfg.ServerAddress, NewRouter(cfg.BaseURL)); err != nil {
 		panic(err)
 	}
 }
