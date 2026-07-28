@@ -8,6 +8,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/dmitrygorskikh/url-shortener/internal/config"
+	"github.com/dmitrygorskikh/url-shortener/internal/logger"
 )
 
 var urls = make(map[string]string)
@@ -36,6 +37,7 @@ func (h *Handler) shorten(w http.ResponseWriter, r *http.Request) {
 
 	id := generateID(8)
 	urls[id] = string(body)
+
 	w.Header().Set("Content-Type", "text/plain")
 	w.WriteHeader(http.StatusCreated)
 	w.Write([]byte(h.baseURL + "/" + id))
@@ -58,6 +60,7 @@ func NewRouter(baseURL string) chi.Router {
 	h := &Handler{baseURL: baseURL}
 
 	r := chi.NewRouter()
+	r.Use(logger.RequestLogger)
 	r.Post("/", h.shorten)
 	r.Get("/{id}", h.expand)
 	return r
@@ -65,6 +68,11 @@ func NewRouter(baseURL string) chi.Router {
 
 func main() {
 	cfg := config.Parse()
+
+	if err := logger.Initialize(); err != nil {
+		panic(err)
+	}
+
 	if err := http.ListenAndServe(cfg.ServerAddress, NewRouter(cfg.BaseURL)); err != nil {
 		panic(err)
 	}
