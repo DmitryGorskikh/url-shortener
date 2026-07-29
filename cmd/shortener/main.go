@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"io"
 	"math/rand"
 	"net/http"
@@ -56,12 +57,39 @@ func (h *Handler) expand(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusTemporaryRedirect)
 }
 
+type shortenRequest struct {
+	URL string `json:"url"`
+}
+ 
+type shortenResponse struct {
+	Result string `json:"result"`
+}
+
+func (h *Handler) shortenJSON(w http.ResponseWriter, r *http.Request) {
+	var req shortenRequest
+
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.URL == "" {
+		http.Error(w, "invalid json", http.StatusBadRequest)
+		return
+	}
+ 
+	id := generateID(8)
+	urls[id] = req.URL
+ 
+	resp := shortenResponse{Result: h.baseURL + "/" + id}
+ 
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	json.NewEncoder(w).Encode(resp)
+}
+
 func NewRouter(baseURL string) chi.Router {
 	h := &Handler{baseURL: baseURL}
 
 	r := chi.NewRouter()
 	r.Use(logger.RequestLogger)
 	r.Post("/", h.shorten)
+	r.Post("/api/shorten", h.shortenJSON)
 	r.Get("/{id}", h.expand)
 	return r
 }

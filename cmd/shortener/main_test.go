@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -82,5 +83,44 @@ func TestRouter(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestShortenJSON(t *testing.T) {
+	router := NewRouter("http://localhost:8080")
+
+	body := strings.NewReader(`{"url":"https://practicum.yandex.ru"}`)
+	request := httptest.NewRequest(http.MethodPost, "/api/shorten", body)
+	request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+
+	router.ServeHTTP(recorder, request)
+
+	result := recorder.Result()
+	defer result.Body.Close()
+
+	if result.StatusCode != http.StatusCreated {
+		t.Fatalf("код = %d, хотим 201", result.StatusCode)
+	}
+
+	if ct := result.Header.Get("Content-Type"); ct != "application/json" {
+		t.Errorf("Content-Type = %q, хотим application/json", ct)
+	}
+
+	var resp shortenResponse
+	if err := json.NewDecoder(result.Body).Decode(&resp); err != nil {
+		t.Fatalf("не удалось распарсить JSON-ответ: %v", err)
+	}
+	if !strings.HasPrefix(resp.Result, "http://localhost:8080/") {
+		t.Errorf("result = %q, хотим префикс http://localhost:8080/", resp.Result)
+	}
+
+	bad := strings.NewReader(`{"url":`)
+	request = httptest.NewRequest(http.MethodPost, "/api/shorten", bad)
+	recorder = httptest.NewRecorder()
+	router.ServeHTTP(recorder, request)
+ 
+	if recorder.Result().StatusCode != http.StatusBadRequest {
+		t.Errorf("для битого JSON код = %d, хотим 400", recorder.Result().StatusCode)
 	}
 }
