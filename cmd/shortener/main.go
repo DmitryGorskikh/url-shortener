@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/dmitrygorskikh/url-shortener/internal/compress"
 	"github.com/dmitrygorskikh/url-shortener/internal/config"
 	"github.com/dmitrygorskikh/url-shortener/internal/logger"
 )
@@ -88,6 +89,7 @@ func NewRouter(baseURL string) chi.Router {
 
 	r := chi.NewRouter()
 	r.Use(logger.RequestLogger)
+	r.Use(compress.GzipMiddleware)
 	r.Post("/", h.shorten)
 	r.Post("/api/shorten", h.shortenJSON)
 	r.Get("/{id}", h.expand)
