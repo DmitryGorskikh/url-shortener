@@ -6,8 +6,9 @@ import (
 )
 
 type Config struct {
-	ServerAddress string // -a: адрес запуска HTTP-сервера
-	BaseURL       string // -b: базовый адрес для коротких ссылок
+	ServerAddress   string
+	BaseURL         string
+	FileStoragePath string
 }
 
 func Parse() *Config {
@@ -15,6 +16,7 @@ func Parse() *Config {
  
 	flag.StringVar(&cfg.ServerAddress, "a", "localhost:8080", "адрес запуска HTTP-сервера")
 	flag.StringVar(&cfg.BaseURL, "b", "http://localhost:8080", "базовый адрес сокращённого URL")
+	flag.StringVar(&cfg.FileStoragePath, "f", "/tmp/short-url-db.json", "путь к файлу хранилища")
 	flag.Parse()
 
 	if v := os.Getenv("SERVER_ADDRESS"); v != "" {
@@ -22,6 +24,9 @@ func Parse() *Config {
 	}
 	if v := os.Getenv("BASE_URL"); v != "" {
 		cfg.BaseURL = v
+	}
+	if v, ok := os.LookupEnv("FILE_STORAGE_PATH"); ok {
+		cfg.FileStoragePath = v
 	}
  
 	return cfg

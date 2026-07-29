@@ -8,15 +8,14 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	// ⚠️ путь модуля — как в go.mod (head -1 go.mod)
 	"github.com/dmitrygorskikh/url-shortener/internal/compress"
 	"github.com/dmitrygorskikh/url-shortener/internal/config"
 	"github.com/dmitrygorskikh/url-shortener/internal/logger"
+	"github.com/dmitrygorskikh/url-shortener/internal/storage"
 )
 
-var urls = make(map[string]string)
-
 const alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
- 
 
 func generateID(n int) string {
 	b := make([]byte, n)
@@ -26,10 +25,13 @@ func generateID(n int) string {
 	return string(b)
 }
 
+// Handler держит зависимости хендлеров: базовый URL и хранилище.
 type Handler struct {
 	baseURL string
+	store   *storage.Storage
 }
 
+// shorten — POST /: создаёт короткую ссылку.
 func (h *Handler) shorten(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil || len(body) == 0 {
@@ -38,54 +40,62 @@ func (h *Handler) shorten(w http.ResponseWriter, r *http.Request) {
 	}
 
 	id := generateID(8)
-	urls[id] = string(body)
+	if err := h.store.Save(id, string(body)); err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
 
 	w.Header().Set("Content-Type", "text/plain")
 	w.WriteHeader(http.StatusCreated)
 	w.Write([]byte(h.baseURL + "/" + id))
 }
 
-func (h *Handler) expand(w http.ResponseWriter, r *http.Request) {
-	id := chi.URLParam(r, "id")
- 
-	original, ok := urls[id]
-	if id == "" || !ok {
-		http.Error(w, "not found", http.StatusBadRequest)
-		return
-	}
- 
-	w.Header().Set("Location", original)
-	w.WriteHeader(http.StatusTemporaryRedirect)
-}
-
 type shortenRequest struct {
 	URL string `json:"url"`
 }
- 
+
 type shortenResponse struct {
 	Result string `json:"result"`
 }
 
+// shortenJSON — POST /api/shorten: {"url":...} → {"result":...}.
 func (h *Handler) shortenJSON(w http.ResponseWriter, r *http.Request) {
 	var req shortenRequest
-
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.URL == "" {
 		http.Error(w, "invalid json", http.StatusBadRequest)
 		return
 	}
- 
+
 	id := generateID(8)
-	urls[id] = req.URL
- 
+	if err := h.store.Save(id, req.URL); err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+
 	resp := shortenResponse{Result: h.baseURL + "/" + id}
- 
+
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	json.NewEncoder(w).Encode(resp)
 }
 
-func NewRouter(baseURL string) chi.Router {
-	h := &Handler{baseURL: baseURL}
+// expand — GET /{id}: редирект на оригинал.
+func (h *Handler) expand(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+
+	original, ok := h.store.Get(id)
+	if id == "" || !ok {
+		http.Error(w, "not found", http.StatusBadRequest)
+		return
+	}
+
+	w.Header().Set("Location", original)
+	w.WriteHeader(http.StatusTemporaryRedirect)
+}
+
+// NewRouter собирает роутер, прокидывая baseURL и хранилище в хендлеры.
+func NewRouter(baseURL string, store *storage.Storage) chi.Router {
+	h := &Handler{baseURL: baseURL, store: store}
 
 	r := chi.NewRouter()
 	r.Use(logger.RequestLogger)
@@ -103,7 +113,12 @@ func main() {
 		panic(err)
 	}
 
-	if err := http.ListenAndServe(cfg.ServerAddress, NewRouter(cfg.BaseURL)); err != nil {
+	store, err := storage.New(cfg.FileStoragePath)
+	if err != nil {
+		panic(err)
+	}
+
+	if err := http.ListenAndServe(cfg.ServerAddress, NewRouter(cfg.BaseURL, store)); err != nil {
 		panic(err)
 	}
 }

@@ -1,31 +1,45 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/dmitrygorskikh/url-shortener/internal/storage"
 )
 
-func TestRouter(t *testing.T) {
-	urls["knownID"] = "https://practicum.yandex.ru/"
+func newTestStore(t *testing.T) *storage.Storage {
+	t.Helper()
+	s, err := storage.New("")
+	if err != nil {
+		t.Fatalf("не удалось создать хранилище: %v", err)
+	}
+	return s
+}
 
-	router := NewRouter("http://localhost:8080")
+func TestRouter(t *testing.T) {
+	store := newTestStore(t)
+	store.Save("knownID", "https://practicum.yandex.ru/")
+
+	router := NewRouter("http://localhost:8080", store)
 
 	type want struct {
-		code		int
-		location 	string
-		bodyPrefix	string
+		code       int
+		location   string
+		bodyPrefix string
 	}
 
 	tests := []struct {
-		name	string
-		method 	string
-		path	string
-		body  	string
-		want	want
+		name   string
+		method string
+		path   string
+		body   string
+		want   want
 	}{
 		{
 			name:   "POST создаёт короткую ссылку",
@@ -54,11 +68,14 @@ func TestRouter(t *testing.T) {
 			want:   want{code: http.StatusBadRequest},
 		},
 	}
+
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			request := httptest.NewRequest(tt.method, tt.path, strings.NewReader(tt.body))
 			recorder := httptest.NewRecorder()
+
 			router.ServeHTTP(recorder, request)
+
 			result := recorder.Result()
 			defer result.Body.Close()
 
@@ -87,7 +104,7 @@ func TestRouter(t *testing.T) {
 }
 
 func TestShortenJSON(t *testing.T) {
-	router := NewRouter("http://localhost:8080")
+	router := NewRouter("http://localhost:8080", newTestStore(t))
 
 	body := strings.NewReader(`{"url":"https://practicum.yandex.ru"}`)
 	request := httptest.NewRequest(http.MethodPost, "/api/shorten", body)
@@ -102,7 +119,6 @@ func TestShortenJSON(t *testing.T) {
 	if result.StatusCode != http.StatusCreated {
 		t.Fatalf("код = %d, хотим 201", result.StatusCode)
 	}
-
 	if ct := result.Header.Get("Content-Type"); ct != "application/json" {
 		t.Errorf("Content-Type = %q, хотим application/json", ct)
 	}
@@ -119,8 +135,46 @@ func TestShortenJSON(t *testing.T) {
 	request = httptest.NewRequest(http.MethodPost, "/api/shorten", bad)
 	recorder = httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
- 
+
 	if recorder.Result().StatusCode != http.StatusBadRequest {
 		t.Errorf("для битого JSON код = %d, хотим 400", recorder.Result().StatusCode)
+	}
+}
+
+func TestGzip(t *testing.T) {
+	router := NewRouter("http://localhost:8080", newTestStore(t))
+
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	zw.Write([]byte(`{"url":"https://practicum.yandex.ru"}`))
+	zw.Close()
+
+	request := httptest.NewRequest(http.MethodPost, "/api/shorten", &buf)
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Content-Encoding", "gzip")
+	request.Header.Set("Accept-Encoding", "gzip")
+
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, request)
+
+	result := recorder.Result()
+	defer result.Body.Close()
+
+	if result.StatusCode != http.StatusCreated {
+		t.Fatalf("код = %d, хотим 201", result.StatusCode)
+	}
+	if result.Header.Get("Content-Encoding") != "gzip" {
+		t.Fatalf("ответ не сжат: Content-Encoding = %q", result.Header.Get("Content-Encoding"))
+	}
+
+	zr, err := gzip.NewReader(result.Body)
+	if err != nil {
+		t.Fatalf("не удалось создать gzip-reader: %v", err)
+	}
+	defer zr.Close()
+
+	body, _ := io.ReadAll(zr)
+	if !strings.Contains(string(body), "result") {
+		t.Errorf("в распакованном ответе нет поля result: %s", string(body))
 	}
 }
