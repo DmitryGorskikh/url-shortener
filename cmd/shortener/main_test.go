@@ -26,7 +26,7 @@ func TestRouter(t *testing.T) {
 	store := newTestStore(t)
 	store.Save("knownID", "https://practicum.yandex.ru/")
 
-	router := NewRouter("http://localhost:8080", store)
+	router := NewRouter("http://localhost:8080", store, nil)
 
 	type want struct {
 		code       int
@@ -104,7 +104,7 @@ func TestRouter(t *testing.T) {
 }
 
 func TestShortenJSON(t *testing.T) {
-	router := NewRouter("http://localhost:8080", newTestStore(t))
+	router := NewRouter("http://localhost:8080", newTestStore(t), nil)
 
 	body := strings.NewReader(`{"url":"https://practicum.yandex.ru"}`)
 	request := httptest.NewRequest(http.MethodPost, "/api/shorten", body)
@@ -142,7 +142,7 @@ func TestShortenJSON(t *testing.T) {
 }
 
 func TestGzip(t *testing.T) {
-	router := NewRouter("http://localhost:8080", newTestStore(t))
+	router := NewRouter("http://localhost:8080", newTestStore(t), nil)
 
 	var buf bytes.Buffer
 	zw := gzip.NewWriter(&buf)

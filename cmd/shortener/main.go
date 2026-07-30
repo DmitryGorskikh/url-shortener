@@ -1,14 +1,17 @@
 package main
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"math/rand"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
+	_ "github.com/jackc/pgx/v5/stdlib"
 
-	// ⚠️ путь модуля — как в go.mod (head -1 go.mod)
 	"github.com/dmitrygorskikh/url-shortener/internal/compress"
 	"github.com/dmitrygorskikh/url-shortener/internal/config"
 	"github.com/dmitrygorskikh/url-shortener/internal/logger"
@@ -25,13 +28,12 @@ func generateID(n int) string {
 	return string(b)
 }
 
-// Handler держит зависимости хендлеров: базовый URL и хранилище.
 type Handler struct {
 	baseURL string
 	store   *storage.Storage
+	db 		*sql.DB
 }
 
-// shorten — POST /: создаёт короткую ссылку.
 func (h *Handler) shorten(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil || len(body) == 0 {
@@ -58,7 +60,6 @@ type shortenResponse struct {
 	Result string `json:"result"`
 }
 
-// shortenJSON — POST /api/shorten: {"url":...} → {"result":...}.
 func (h *Handler) shortenJSON(w http.ResponseWriter, r *http.Request) {
 	var req shortenRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.URL == "" {
@@ -79,7 +80,6 @@ func (h *Handler) shortenJSON(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(resp)
 }
 
-// expand — GET /{id}: редирект на оригинал.
 func (h *Handler) expand(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 
@@ -93,15 +93,29 @@ func (h *Handler) expand(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusTemporaryRedirect)
 }
 
-// NewRouter собирает роутер, прокидывая baseURL и хранилище в хендлеры.
-func NewRouter(baseURL string, store *storage.Storage) chi.Router {
-	h := &Handler{baseURL: baseURL, store: store}
+func (h *Handler) ping(w http.ResponseWriter, r *http.Request) {
+	if h.db == nil {
+		http.Error(w, "database not configurated", http.StatusInternalServerError)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+
+	if err := h.db.PingContext(ctx); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+}
+
+func NewRouter(baseURL string, store *storage.Storage, db *sql.DB) chi.Router {
+	h := &Handler{baseURL: baseURL, store: store, db: db}
 
 	r := chi.NewRouter()
 	r.Use(logger.RequestLogger)
 	r.Use(compress.GzipMiddleware)
 	r.Post("/", h.shorten)
 	r.Post("/api/shorten", h.shortenJSON)
+	r.Get("/ping", h.ping)
 	r.Get("/{id}", h.expand)
 	return r
 }
@@ -118,7 +132,16 @@ func main() {
 		panic(err)
 	}
 
-	if err := http.ListenAndServe(cfg.ServerAddress, NewRouter(cfg.BaseURL, store)); err != nil {
+	var db *sql.DB
+	if cfg.DatabaseDSN != ""{
+		db, err = sql.Open("pgx", cfg.DatabaseDSN)
+		if err != nil {
+			panic(err)
+		}
+		defer db.Close()
+	}
+
+	if err := http.ListenAndServe(cfg.ServerAddress, NewRouter(cfg.BaseURL, store, db)); err != nil {
 		panic(err)
 	}
 }
