@@ -24,13 +24,26 @@ func (s *DBStore) createTable() error {
 	return err
 }
 
-func (s *DBStore) Save(shortURL, originalURL string) error {
-	_, err := s.db.Exec(
-		`INSERT INTO urls (short_url, original_url) VALUES ($1, $2)`,
+func (s *DBStore) Save(shortURL, originalURL string) (string, error) {
+	var stored string
+	err := s.db.QueryRow(`
+		INSERT INTO urls (short_url, original_url)
+		VALUES ($1, $2)
+		ON CONFLICT (original_url) DO UPDATE SET original_url = EXCLUDED.original_url
+		RETURNING short_url`,
 		shortURL, originalURL,
-	)
-	return err
+	).Scan(&stored)
+
+	if err != nil {
+		return "", err
+	}
+
+	if stored != shortURL {
+		return stored, ErrConflict
+	}
+	return shortURL, nil
 }
+	
 
 func (s *DBStore) SaveBatch(pairs []URLPair) error {
 	tx, err := s.db.Begin()
@@ -39,7 +52,7 @@ func (s *DBStore) SaveBatch(pairs []URLPair) error {
 	}
 	defer tx.Rollback()
 
-	stmt, err := tx.Prepare(`INSERT INTO urls (sgort_url, original_url) VALUES ($1, $2)`)
+	stmt, err := tx.Prepare(`INSERT INTO urls (short_url, original_url) VALUES ($1, $2)`)
 	if err != nil {
 		return err
 	}

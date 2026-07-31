@@ -9,6 +9,8 @@ import (
 	"sync"
 )
 
+var ErrConflict = errors.New("url already exists")
+
 type URLPair struct {
 	ShortURL    string
 	OriginalURL string
@@ -96,19 +98,25 @@ func (s *Storage) SaveBatch(pairs []URLPair) error {
 	return nil
 }
 
-func (s *Storage) Save(shortURL, originalURL string) error {
+func (s *Storage) Save(shortURL, originalURL string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	for short, orig := range s.urls {
+		if orig == originalURL {
+			return short, ErrConflict
+		}
+	}
  
 	s.urls[shortURL] = originalURL
  
 	if s.filePath == "" {
-		return nil
+		return shortURL, nil
 	}
 
 	file, err := os.OpenFile(s.filePath, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0644)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer file.Close()
  
@@ -119,11 +127,13 @@ func (s *Storage) Save(shortURL, originalURL string) error {
 	}
 	data, err := json.Marshal(r)
 	if err != nil {
-		return err
+		return "", err
 	}
 	data = append(data, '\n')
-	_, err = file.Write(data)
-	return err
+	if _, err := file.Write(data); err != nil {
+		return "", nil
+	}
+	return shortURL, nil
 }
 
 func (s *Storage) Get(shortURL string) (string, bool) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"math/rand"
 	"net/http"
@@ -29,7 +30,7 @@ func generateID(n int) string {
 }
 
 type URLStore interface {
-	Save(shortURL, originalURL string) error
+	Save(shortURL, originalURL string) (string, error)
 	SaveBatch(pairs []storage.URLPair) error 
 	Get(shortURL string) (string, bool)
 }
@@ -48,14 +49,20 @@ func (h *Handler) shorten(w http.ResponseWriter, r *http.Request) {
 	}
 
 	id := generateID(8)
-	if err := h.store.Save(id, string(body)); err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+	short, err := h.store.Save(id, string(body))
+	if err != nil && !errors.Is(err, storage.ErrConflict) {
+		http.Error(w, "empty body", http.StatusBadRequest)
 		return
 	}
 
+	status := http.StatusCreated
+	if errors.Is(err, storage.ErrConflict) {
+		status = http.StatusConflict
+	}
+
 	w.Header().Set("Content-Type", "text/plain")
-	w.WriteHeader(http.StatusCreated)
-	w.Write([]byte(h.baseURL + "/" + id))
+	w.WriteHeader(status)
+	w.Write([]byte(h.baseURL + "/" + short))
 }
 
 type shortenRequest struct {
@@ -74,15 +81,21 @@ func (h *Handler) shortenJSON(w http.ResponseWriter, r *http.Request) {
 	}
 
 	id := generateID(8)
-	if err := h.store.Save(id, req.URL); err != nil {
+	short, err := h.store.Save(id, req.URL)
+	if err != nil && !errors.Is(err, storage.ErrConflict) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 
-	resp := shortenResponse{Result: h.baseURL + "/" + id}
+	status := http.StatusCreated
+	if errors.Is(err, storage.ErrConflict) {
+		status = http.StatusConflict
+	}
+
+	resp := shortenResponse{Result: h.baseURL + "/" + short}
 
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
+	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(resp)
 }
 
