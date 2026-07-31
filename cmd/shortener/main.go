@@ -30,6 +30,7 @@ func generateID(n int) string {
 
 type URLStore interface {
 	Save(shortURL, originalURL string) error
+	SaveBatch(pairs []storage.URLPair) error 
 	Get(shortURL string) (string, bool)
 }
 
@@ -85,6 +86,49 @@ func (h *Handler) shortenJSON(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(resp)
 }
 
+type batchRequestItem struct {
+	CorrelationID string `json:"correlation_id"`
+	OriginalURL   string `json:"original_url"`
+}
+ 
+type batchResponseItem struct {
+	CorrelationID string `json:"correlation_id"`
+	ShortURL      string `json:"short_url"`
+}
+
+func (h *Handler) shortenBatch(w http.ResponseWriter, r *http.Request) {
+	var req []batchRequestItem
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid json", http.StatusBadRequest)
+		return
+	}
+
+	if len(req) == 0 {
+		http.Error(w, "empty batch", http.StatusBadRequest)
+		return
+	}
+
+	pairs := make([]storage.URLPair, 0, len(req))
+	resp := make([]batchResponseItem, 0, len(req))
+
+	for _, item := range req {
+		id := generateID(8)
+		pairs = append(pairs, storage.URLPair{ShortURL: id, OriginalURL: item.OriginalURL})
+		resp = append(resp, batchResponseItem{
+			CorrelationID: item.CorrelationID,
+			ShortURL: h.baseURL + "/" + id,	
+		})
+	}
+
+	if err := h.store.SaveBatch(pairs); err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	json.NewEncoder(w).Encode(resp)
+}
+
 func (h *Handler) expand(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 
@@ -121,6 +165,7 @@ func NewRouter(baseURL string, store URLStore, db *sql.DB) chi.Router {
 	r.Use(compress.GzipMiddleware)
 	r.Post("/", h.shorten)
 	r.Post("/api/shorten", h.shortenJSON)
+	r.Post("/api/shorten/batch", h.shortenBatch)
 	r.Get("/ping", h.ping)
 	r.Get("/{id}", h.expand)
 	return r

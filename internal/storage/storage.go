@@ -9,6 +9,11 @@ import (
 	"sync"
 )
 
+type URLPair struct {
+	ShortURL    string
+	OriginalURL string
+}
+
 type record struct {
 	UUID        string `json:"uuid"`
 	ShortURL    string `json:"short_url"`
@@ -54,6 +59,41 @@ func (s *Storage) load() error {
 		s.urls[r.ShortURL] = r.OriginalURL
 	}
 	return scanner.Err()
+}
+
+func (s *Storage) SaveBatch(pairs []URLPair) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var file *os.File
+	if s.filePath != "" {
+		f, err := os.OpenFile(s.filePath, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0644)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		file = f
+	}
+
+	for _, p := range pairs {
+		s.urls[p.ShortURL] = p.OriginalURL
+		if file != nil {
+			r := record{
+				UUID:        strconv.Itoa(len(s.urls)),
+				ShortURL:    p.ShortURL,
+				OriginalURL: p.OriginalURL,
+			}
+			data, err := json.Marshal(r)
+			if err != nil {
+				return err
+			}
+			data = append(data, '\n')
+			if _, err := file.Write(data); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (s *Storage) Save(shortURL, originalURL string) error {

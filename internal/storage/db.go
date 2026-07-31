@@ -32,6 +32,27 @@ func (s *DBStore) Save(shortURL, originalURL string) error {
 	return err
 }
 
+func (s *DBStore) SaveBatch(pairs []URLPair) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	stmt, err := tx.Prepare(`INSERT INTO urls (sgort_url, original_url) VALUES ($1, $2)`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+
+	for _, p := range pairs {
+		if _, err := stmt.Exec(p.ShortURL, p.OriginalURL); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 func (s *DBStore) Get(shortURL string) (string, bool) {
 	var original string
 	err := s.db.QueryRow(
