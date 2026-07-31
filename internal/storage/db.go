@@ -1,0 +1,45 @@
+package storage
+ 
+import "database/sql"
+
+type DBStore struct {
+	db *sql.DB
+}
+
+func NewDBStore(db *sql.DB) (*DBStore, error) {
+	s := &DBStore{db: db}
+	if err := s.createTable(); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *DBStore) createTable() error {
+	_, err := s.db.Exec(`
+		CREATE TABLE IF NOT EXISTS urls (
+			id            SERIAL PRIMARY KEY,
+			short_url     TEXT UNIQUE NOT NULL,
+			original_url  TEXT NOT NULL
+		)`)
+	return err
+}
+
+func (s *DBStore) Save(shortURL, originalURL string) error {
+	_, err := s.db.Exec(
+		`INSERT INTO urls (short_url, original_url) VALUES ($1, $2)`,
+		shortURL, originalURL,
+	)
+	return err
+}
+
+func (s *DBStore) Get(shortURL string) (string, bool) {
+	var original string
+	err := s.db.QueryRow(
+		`SELECT original_url FROM urls WHERE short_url = $1`,
+		shortURL,
+	).Scan(&original)
+	if err != nil {
+		return "", false
+	}
+	return original, true
+}

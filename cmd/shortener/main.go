@@ -28,9 +28,14 @@ func generateID(n int) string {
 	return string(b)
 }
 
+type URLStore interface {
+	Save(shortURL, originalURL string) error
+	Get(shortURL string) (string, bool)
+}
+
 type Handler struct {
 	baseURL string
-	store   *storage.Storage
+	store   URLStore
 	db 		*sql.DB
 }
 
@@ -105,9 +110,10 @@ func (h *Handler) ping(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	w.WriteHeader(http.StatusOK)
 }
 
-func NewRouter(baseURL string, store *storage.Storage, db *sql.DB) chi.Router {
+func NewRouter(baseURL string, store URLStore, db *sql.DB) chi.Router {
 	h := &Handler{baseURL: baseURL, store: store, db: db}
 
 	r := chi.NewRouter()
@@ -127,18 +133,30 @@ func main() {
 		panic(err)
 	}
 
-	store, err := storage.New(cfg.FileStoragePath)
-	if err != nil {
-		panic(err)
-	}
-
 	var db *sql.DB
-	if cfg.DatabaseDSN != ""{
+	var store URLStore
+
+	switch {
+	case cfg.DatabaseDSN != "":
+		var err error
 		db, err = sql.Open("pgx", cfg.DatabaseDSN)
 		if err != nil {
 			panic(err)
 		}
 		defer db.Close()
+
+		dbStore, err := storage.NewDBStore(db)
+		if err != nil {
+			panic(err)
+		}
+		store = dbStore
+	
+	default:
+		fileStore, err := storage.New(cfg.FileStoragePath)
+		if err != nil {
+			panic(err)
+		}
+		store = fileStore
 	}
 
 	if err := http.ListenAndServe(cfg.ServerAddress, NewRouter(cfg.BaseURL, store, db)); err != nil {
