@@ -20,17 +20,20 @@ type record struct {
 	UUID        string `json:"uuid"`
 	ShortURL    string `json:"short_url"`
 	OriginalURL string `json:"original_url"`
+	UserID      string `json:"user_id"`
 }
 
 type Storage struct {
 	mu       sync.Mutex
 	urls     map[string]string
+	byUser	 map[string][]URLPair
 	filePath string
 }
 
 func New(filePath string) (*Storage, error) {
 	s := &Storage{
 		urls:     make(map[string]string),
+		byUser:   make(map[string][]URLPair),
 		filePath: filePath,
 	}
  
@@ -59,49 +62,54 @@ func (s *Storage) load() error {
 			return err
 		}
 		s.urls[r.ShortURL] = r.OriginalURL
+		s.byUser[r.UserID] = append(s.byUser[r.UserID], URLPair{r.ShortURL, r.OriginalURL})
 	}
 	return scanner.Err()
 }
 
-func (s *Storage) SaveBatch(pairs []URLPair) error {
+func (s *Storage) appendToFile(userID string, p URLPair) error {
+	if s.filePath == "" {
+		return nil
+	}
+	file, err := os.OpenFile(s.filePath, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0644)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+
+	r := record{
+		UUID:        strconv.Itoa(len(s.urls)),
+		ShortURL:    p.ShortURL,
+		OriginalURL: p.OriginalURL,
+		UserID:      userID,
+	}
+	data, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	_, err = file.Write(data)
+	return err
+}
+
+func (s *Storage) SaveBatch(userID string, pairs []URLPair) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
-	var file *os.File
-	if s.filePath != "" {
-		f, err := os.OpenFile(s.filePath, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0644)
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		file = f
-	}
-
+ 
 	for _, p := range pairs {
 		s.urls[p.ShortURL] = p.OriginalURL
-		if file != nil {
-			r := record{
-				UUID:        strconv.Itoa(len(s.urls)),
-				ShortURL:    p.ShortURL,
-				OriginalURL: p.OriginalURL,
-			}
-			data, err := json.Marshal(r)
-			if err != nil {
-				return err
-			}
-			data = append(data, '\n')
-			if _, err := file.Write(data); err != nil {
-				return err
-			}
+		s.byUser[userID] = append(s.byUser[userID], p)
+		if err := s.appendToFile(userID, p); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-func (s *Storage) Save(shortURL, originalURL string) (string, error) {
+func (s *Storage) Save(userID, shortURL, originalURL string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
+ 
 	for short, orig := range s.urls {
 		if orig == originalURL {
 			return short, ErrConflict
@@ -109,29 +117,11 @@ func (s *Storage) Save(shortURL, originalURL string) (string, error) {
 	}
  
 	s.urls[shortURL] = originalURL
+	pair := URLPair{shortURL, originalURL}
+	s.byUser[userID] = append(s.byUser[userID], pair)
  
-	if s.filePath == "" {
-		return shortURL, nil
-	}
-
-	file, err := os.OpenFile(s.filePath, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0644)
-	if err != nil {
+	if err := s.appendToFile(userID, pair); err != nil {
 		return "", err
-	}
-	defer file.Close()
- 
-	r := record{
-		UUID:        strconv.Itoa(len(s.urls)),
-		ShortURL:    shortURL,
-		OriginalURL: originalURL,
-	}
-	data, err := json.Marshal(r)
-	if err != nil {
-		return "", err
-	}
-	data = append(data, '\n')
-	if _, err := file.Write(data); err != nil {
-		return "", nil
 	}
 	return shortURL, nil
 }
@@ -141,4 +131,10 @@ func (s *Storage) Get(shortURL string) (string, bool) {
 	defer s.mu.Unlock()
 	v, ok := s.urls[shortURL]
 	return v, ok
+}
+
+func (s *Storage) UserURLs(userID string) ([]URLPair, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.byUser[userID], nil
 }

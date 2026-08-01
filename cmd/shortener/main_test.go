@@ -27,7 +27,7 @@ func TestRouter(t *testing.T) {
 	store := newTestStore(t)
 	// заранее кладём запись для GET-кейсов.
 	// URL отличается от POST-кейса, чтобы не сработала дедупликация (409).
-	store.Save("knownID", "https://example.com/known")
+	store.Save("testuser", "knownID", "https://example.com/known")
  
 	// собираем роутер с тестовым базовым URL и хранилищем (без БД → nil)
 	router := NewRouter("http://localhost:8080", store, nil)

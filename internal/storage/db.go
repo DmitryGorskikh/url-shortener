@@ -19,19 +19,19 @@ func (s *DBStore) createTable() error {
 		CREATE TABLE IF NOT EXISTS urls (
 			id            SERIAL PRIMARY KEY,
 			short_url     TEXT UNIQUE NOT NULL,
-			original_url  TEXT NOT NULL
+			original_url  TEXT UNIQUE NOT NULL
 		)`)
 	return err
 }
 
-func (s *DBStore) Save(shortURL, originalURL string) (string, error) {
+func (s *DBStore) Save(userID, shortURL, originalURL string) (string, error) {
 	var stored string
 	err := s.db.QueryRow(`
 		INSERT INTO urls (short_url, original_url)
 		VALUES ($1, $2)
 		ON CONFLICT (original_url) DO UPDATE SET original_url = EXCLUDED.original_url
 		RETURNING short_url`,
-		shortURL, originalURL,
+		shortURL, originalURL, userID,
 	).Scan(&stored)
 
 	if err != nil {
@@ -45,21 +45,21 @@ func (s *DBStore) Save(shortURL, originalURL string) (string, error) {
 }
 	
 
-func (s *DBStore) SaveBatch(pairs []URLPair) error {
+func (s *DBStore) SaveBatch(userID string, pairs []URLPair) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 
-	stmt, err := tx.Prepare(`INSERT INTO urls (short_url, original_url) VALUES ($1, $2)`)
+	stmt, err := tx.Prepare(`INSERT INTO urls (short_url, original_url) VALUES ($1, $2) ON CONFLICT (original_url) DO NOTHING`)
 	if err != nil {
 		return err
 	}
 	defer stmt.Close()
 
 	for _, p := range pairs {
-		if _, err := stmt.Exec(p.ShortURL, p.OriginalURL); err != nil {
+		if _, err := stmt.Exec(p.ShortURL, p.OriginalURL, userID); err != nil {
 			return err
 		}
 	}
@@ -76,4 +76,25 @@ func (s *DBStore) Get(shortURL string) (string, bool) {
 		return "", false
 	}
 	return original, true
+}
+
+func (s *DBStore) UserURLs(userID string) ([]URLPair, error) {
+	rows, err := s.db.Query(
+		`SELECT short_url, original_url FROM urls WHERE user_id = $1`,
+		userID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var result []URLPair
+	for rows.Next() {
+		var p URLPair
+		if err := rows.Scan(&p.ShortURL, &p.OriginalURL); err != nil {
+			return nil, err
+		}
+		result = append(result, p)
+	}
+	return result, rows.Err()
 }

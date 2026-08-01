@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	_ "github.com/jackc/pgx/v5/stdlib"
 
+	"github.com/dmitrygorskikh/url-shortener/internal/auth"
 	"github.com/dmitrygorskikh/url-shortener/internal/compress"
 	"github.com/dmitrygorskikh/url-shortener/internal/config"
 	"github.com/dmitrygorskikh/url-shortener/internal/logger"
@@ -30,9 +31,15 @@ func generateID(n int) string {
 }
 
 type URLStore interface {
-	Save(shortURL, originalURL string) (string, error)
-	SaveBatch(pairs []storage.URLPair) error 
+	Save(userID, shortURL, originalURL string) (string, error)
+	SaveBatch(userID string, pairs []storage.URLPair) error 
 	Get(shortURL string) (string, bool)
+	UserURLs(userID string) ([]storage.URLPair, error)
+}
+
+type userURLItem struct {
+	ShortURL    string `json:"short_url"`
+	OriginalURL string `json:"original_url"`
 }
 
 type Handler struct {
@@ -48,8 +55,9 @@ func (h *Handler) shorten(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	userID := auth.UserID(r.Context())
 	id := generateID(8)
-	short, err := h.store.Save(id, string(body))
+	short, err := h.store.Save(userID, id, string(body))
 	if err != nil && !errors.Is(err, storage.ErrConflict) {
 		http.Error(w, "empty body", http.StatusBadRequest)
 		return
@@ -80,8 +88,9 @@ func (h *Handler) shortenJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	userID := auth.UserID(r.Context())
 	id := generateID(8)
-	short, err := h.store.Save(id, req.URL)
+	short, err := h.store.Save(userID, id, req.URL)
 	if err != nil && !errors.Is(err, storage.ErrConflict) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
@@ -121,6 +130,7 @@ func (h *Handler) shortenBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	userID := auth.UserID(r.Context())
 	pairs := make([]storage.URLPair, 0, len(req))
 	resp := make([]batchResponseItem, 0, len(req))
 
@@ -133,7 +143,7 @@ func (h *Handler) shortenBatch(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	if err := h.store.SaveBatch(pairs); err != nil {
+	if err := h.store.SaveBatch(userID, pairs); err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -153,6 +163,37 @@ func (h *Handler) expand(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Location", original)
 	w.WriteHeader(http.StatusTemporaryRedirect)
+}
+
+func (h *Handler) userURLs(w http.ResponseWriter, r *http.Request) {
+	if !auth.Authenticated(r.Context()) {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+ 
+	userID := auth.UserID(r.Context())
+	pairs, err := h.store.UserURLs(userID)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+ 
+	if len(pairs) == 0 {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+ 
+	resp := make([]userURLItem, 0, len(pairs))
+	for _, p := range pairs {
+		resp = append(resp, userURLItem{
+			ShortURL:    h.baseURL + "/" + p.ShortURL,
+			OriginalURL: p.OriginalURL,
+		})
+	}
+ 
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	json.NewEncoder(w).Encode(resp)
 }
 
 func (h *Handler) ping(w http.ResponseWriter, r *http.Request) {
@@ -179,6 +220,7 @@ func NewRouter(baseURL string, store URLStore, db *sql.DB) chi.Router {
 	r.Post("/", h.shorten)
 	r.Post("/api/shorten", h.shortenJSON)
 	r.Post("/api/shorten/batch", h.shortenBatch)
+	r.Get("/api/user/urls", h.userURLs)
 	r.Get("/ping", h.ping)
 	r.Get("/{id}", h.expand)
 	return r
