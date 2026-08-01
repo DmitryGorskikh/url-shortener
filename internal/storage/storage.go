@@ -28,6 +28,7 @@ type Storage struct {
 	urls     map[string]string
 	byUser	 map[string][]URLPair
 	filePath string
+	deleted map[string]bool
 }
 
 func New(filePath string) (*Storage, error) {
@@ -126,15 +127,35 @@ func (s *Storage) Save(userID, shortURL, originalURL string) (string, error) {
 	return shortURL, nil
 }
 
-func (s *Storage) Get(shortURL string) (string, bool) {
+func (s *Storage) Get(shortURL string) (original string, deleted bool, exists bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v, ok := s.urls[shortURL]
-	return v, ok
+	if !ok {
+		return "", false, false
+	}
+	return v, s.deleted[shortURL], true
 }
 
 func (s *Storage) UserURLs(userID string) ([]URLPair, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.byUser[userID], nil
+}
+
+func (s *Storage) DeleteBatch(userID string, ids []string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	owned := make(map[string]bool)
+	for _, p := range s.byUser[userID] {
+		owned[p.ShortURL] = true
+	}
+
+	for _, id := range ids {
+		if owned[id] {
+			s.deleted[id] = true
+		}
+	}
+	return nil
 }
